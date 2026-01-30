@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Fake News Detection</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Firebase includes as required by the environment -->
+    <script src="https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Merriweather:wght@400;700;900&family=Playfair+Display:wght@700;900&display=swap');
+        
+        /* Newspaper Theme Styles */
+        body { 
+            font-family: 'Merriweather', serif; 
+            background-color: #f7f7f7;
+            padding: 20px;
+        }
+        .newspaper-container {
+            max-width: 1000px;
+            margin: auto;
+            background-color: white;
+            padding: 30px;
+            border: 2px solid #222;
+            box-shadow: 10px 10px 0px rgba(0, 0, 0, 0.1);
+        }
+        .main-headline {
+            font-family: 'Playfair Display', serif;
+            font-size: 3rem;
+            line-height: 1;
+            font-weight: 900;
+            color: #333;
+            margin-bottom: 5px;
+            border-bottom: 4px double #333;
+            padding-bottom: 5px;
+        }
+        .dateline {
+            font-size: 0.9rem;
+            font-style: italic;
+            color: #777;
+            margin-bottom: 20px;
+        }
+        .report-section {
+            border: 1px solid #ccc;
+            padding: 20px;
+            margin-top: 20px;
+            background-color: #fafafa;
+        }
+        .report-title {
+            font-family: 'Playfair Display', serif;
+            font-weight: 700;
+            font-size: 1.5rem;
+            border-bottom: 1px solid #ccc;
+            padding-bottom: 5px;
+            margin-bottom: 15px;
+        }
+        /* Custom list styling for analysis */
+        #analysis-content ul {
+            list-style-type: none;
+            padding-left: 0;
+        }
+        #analysis-content li {
+            margin-bottom: 1rem;
+            line-height: 1.6;
+            padding-left: 1.5rem;
+            position: relative;
+        }
+        .flag-icon {
+            position: absolute;
+            left: 0;
+            top: 0.2rem;
+            font-size: 1.2rem;
+        }
+        .spinner {
+            border-top-color: #333;
+            -webkit-animation: spinner 1.5s linear infinite;
+            animation: spinner 1.5s linear infinite;
+        }
+        @-webkit-keyframes spinner {
+            0% { -webkit-transform: rotate(0deg); }
+            100% { -webkit-transform: rotate(360deg); }
+        }
+        @keyframes spinner {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body>
+
+    <div id="app" class="newspaper-container">
+        
+        <header class="text-center mb-8">
+            <h1 class="main-headline">THE FACT CHECKER POST</h1>
+            <p class="dateline">sneha — New York, NY | <span id="current-date"></span></p>
+        </header>
+        
+        <h2 class="text-4xl font-bold text-center mb-6 text-red-700">FAKE NEWS DETECTION</h2>
+
+        <!-- Input Section -->
+        <div class="mb-8 p-6 border border-gray-400 bg-gray-50 rounded-lg">
+            <h3 class="report-title text-gray-800">Submit Content for Verification</h3>
+            
+            <div class="mb-4">
+                <label for="news-text" class="block text-sm font-bold text-gray-700 mb-2">Article Text / Claim to Verify (Required)</label>
+                <textarea id="news-text" rows="8" class="w-full p-3 border border-gray-300 rounded-lg focus:ring-red-500 focus:border-red-500 transition resize-none" placeholder="Paste the full text of the article or the claim you want to check..."></textarea>
+            </div>
+
+            <div class="mb-6">
+                <label for="image-upload" class="block text-sm font-bold text-gray-700 mb-2">Supporting Image/Screenshot (Optional)</label>
+                <input type="file" id="image-upload" accept="image/*" class="w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-gray-200 file:text-gray-700 hover:file:bg-gray-300">
+                <img id="image-preview" class="mt-4 hidden max-w-full h-auto rounded-lg shadow-md border-2 border-gray-300" alt="Image Preview">
+            </div>
+
+            <button id="analyze-button" class="w-full bg-red-700 hover:bg-red-800 text-white font-bold py-3 px-4 rounded-lg transition duration-300 ease-in-out shadow-lg flex items-center justify-center">
+                <span id="button-text">RUN FACT CHECK</span>
+                <div id="spinner" class="spinner h-5 w-5 border-4 border-white border-solid rounded-full hidden ml-3"></div>
+            </button>
+            <p id="error-message" class="text-red-500 mt-3 text-center hidden font-bold"></p>
+        </div>
+
+        <!-- Result Section -->
+        <div id="result-card" class="report-section hidden">
+            <h3 class="report-title text-gray-800">Verification Report</h3>
+            
+            <div class="flex flex-col sm:flex-row items-start sm:items-center space-y-2 sm:space-y-0 sm:space-x-4 mb-6 pb-4 border-b border-gray-300">
+                <span class="text-lg font-bold text-gray-600">VERDICT:</span>
+                <span id="classification-label" class="px-4 py-1 text-base font-extrabold rounded-md shadow-md"></span>
+            </div>
+
+            <div id="analysis-content" class="text-gray-800 leading-relaxed">
+                <!-- Detailed analysis will be injected here -->
+            </div>
+        </div>
+    </div>
+
+    <script type="module">
+        // --- UTILITY FUNCTIONS ---
+        // Function to convert file to base64 string
+        function getBase64(file) {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => {
+                    const base64String = reader.result.split(',')[1];
+                    resolve(base64String);
+                };
+                reader.onerror = error => reject(error);
+                reader.readAsDataURL(file);
+            });
+        }
+        
+        // Simple function to format the analysis output (Markdown to HTML)
+        function formatAnalysis(markdown) {
+            let html = markdown;
+            
+            // Replace Headers
+            html = html.replace(/###\s*(.*)/g, '<h4 class="font-bold mt-6 mb-3 text-lg border-b border-gray-300 pb-1">$1</h4>');
+            html = html.replace(/##\s*(.*)/g, '<h3 class="font-bold mt-8 mb-4 text-xl border-b-2 border-gray-500 pb-1">$1</h3>');
+            
+            // Replace Strong Text
+            html = html.replace(/\*\*(.*?)\*\*/g, '<strong class="font-black">$1</strong>');
+            
+            // Simple list conversion for Red/Green Flags
+            const sections = html.split(/<h4>Detailed Analysis/);
+            if (sections.length < 2) {
+                 // Try splitting on a generic header if the specific one fails
+                const genericSplit = html.split(/#+ Detailed Analysis/);
+                if (genericSplit.length < 2) return html; 
+                // Re-process the generic split if it exists
+                html = genericSplit[0] + genericSplit[1]; 
+            } else {
+                let finalHtml = sections[0];
+                const content = sections[1];
+                
+                const redGreenSplit = content.split('**Red Flags:**');
+                const greenContent = redGreenSplit[0];
+                const redContent = redGreenSplit.length > 1 ? redGreenSplit[1] : '';
+
+                // Format Green Flags
+                finalHtml += '<h4 class="font-bold mt-6 mb-3 text-lg border-b border-gray-300 pb-1">Detailed Analysis</h4>';
+                finalHtml += '<h5 class="font-bold text-green-700 mt-4 mb-2">Green Flags (Evidence of Reliability):</h5>';
+                finalHtml += '<ul class="list-none">';
+                finalHtml += greenContent.replace(/\n- (.*)/g, (match, p1) => 
+                    `<li><span class="flag-icon text-green-500">✓</span>${p1.trim()}</li>`
+                );
+                finalHtml += '</ul>';
+
+                // Format Red Flags
+                if (redContent) {
+                    finalHtml += '<h5 class="font-bold text-red-700 mt-6 mb-2">Red Flags (Signs of Unreliability):</h5>';
+                    finalHtml += '<ul class="list-none">';
+                    finalHtml += redContent.replace(/\n- (.*)/g, (match, p1) => 
+                        `<li><span class="flag-icon text-red-500">✗</span>${p1.trim()}</li>`
+                    );
+                    finalHtml += '</ul>';
+                }
+
+                return finalHtml;
+            }
+            
+            return html;
+        }
+
+        // --- FIREBASE BOILERPLATE (Required) ---
+        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getFirestore, setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        let auth;
+        setLogLevel('Debug');
+
+        if (Object.keys(firebaseConfig).length > 0) {
+            const app = initializeApp(firebaseConfig);
+            getFirestore(app);
+            auth = getAuth(app);
+
+            (async () => {
+                try {
+                    if (initialAuthToken) {
+                        await signInWithCustomToken(auth, initialAuthToken);
+                        // console.log("Firebase signed in with custom token.");
+                    } else {
+                        await signInAnonymously(auth);
+                        // console.log("Firebase signed in anonymously.");
+                    }
+                } catch (error) {
+                    console.error("Firebase Auth Error:", error);
+                }
+            })();
+        } else {
+            console.warn("Firebase config is missing. Firestore operations will not work.");
+        }
+
+
+        // --- APPLICATION LOGIC ---
+        const analyzeButton = document.getElementById('analyze-button');
+        const newsTextarea = document.getElementById('news-text');
+        const imageUpload = document.getElementById('image-upload');
+        const imagePreview = document.getElementById('image-preview');
+        const classificationLabel = document.getElementById('classification-label');
+        const analysisContent = document.getElementById('analysis-content');
+        const resultCard = document.getElementById('result-card');
+        const buttonText = document.getElementById('button-text');
+        const spinner = document.getElementById('spinner');
+        const errorMessage = document.getElementById('error-message');
+        const dateElement = document.getElementById('current-date');
+
+        // Set the current date for the dateline
+        dateElement.textContent = new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
+
+        // IMPORTANT: Ensure your Flask server is running on this URL/Port (default 8080 in app.py)
+        // Note: The user's original code pointed to a local Flask server. This is retained for context.
+        const FLASK_SERVER_URL = 'http://127.0.0.1:8080/analyze'; 
+
+        
+        // Image upload change handler for preview
+        imageUpload.addEventListener('change', (event) => {
+            const file = event.target.files[0];
+            if (file) {
+                const reader = new FileReader();
+                reader.onload = function(e) {
+                    imagePreview.src = e.target.result;
+                    imagePreview.classList.remove('hidden');
+                };
+                reader.readAsDataURL(file);
+            } else {
+                imagePreview.classList.add('hidden');
+            }
+        });
+
+
+        // Main Analysis Handler
+        analyzeButton.addEventListener('click', async () => {
+            const newsText = newsTextarea.value.trim();
+            const imageFile = imageUpload.files[0];
+            let base64Data = null;
+            let mimeType = null;
+            
+            // Clear previous results/errors
+            resultCard.classList.add('hidden');
+            errorMessage.classList.add('hidden');
+            
+            if (!newsText && !imageFile) {
+                errorMessage.textContent = 'ERROR: Please enter text or select an image to analyze.';
+                errorMessage.classList.remove('hidden');
+                return;
+            }
+
+            // Set loading state
+            analyzeButton.disabled = true;
+            buttonText.textContent = 'CHECKING SOURCES...';
+            spinner.classList.remove('hidden');
+
+            try {
+                if (imageFile) {
+                    base64Data = await getBase64(imageFile);
+                    mimeType = imageFile.type;
+                }
+
+                const payload = {
+                    news_text: newsText,
+                    image_data: base64Data,
+                    mime_type: mimeType
+                };
+
+                const response = await fetch(FLASK_SERVER_URL, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify(payload)
+                });
+
+                if (!response.ok) {
+                    const errorJson = await response.json().catch(() => ({ error: 'Unknown server error.' }));
+                    throw new Error(errorJson.error || `HTTP error! status: ${response.status}`);
+                }
+
+                const result = await response.json();
+
+                if (result.error) {
+                    throw new Error(result.error);
+                }
+
+                // Display Results
+                classificationLabel.textContent = result.classification === 'REAL' ? 'VERIFIED (REAL)' : 'FALSE (FAKE)';
+                
+                if (result.classification === 'REAL') {
+                    classificationLabel.className = 'px-4 py-1 text-base font-extrabold rounded-md shadow-md bg-green-200 text-green-900 border border-green-700';
+                } else {
+                    classificationLabel.className = 'px-4 py-1 text-base font-extrabold rounded-md shadow-md bg-red-200 text-red-900 border border-red-700';
+                }
+
+                analysisContent.innerHTML = formatAnalysis(result.analysis);
+                resultCard.classList.remove('hidden');
+
+            } catch (error) {
+                console.error("Analysis failed:", error.message);
+                errorMessage.textContent = `ERROR: Failed to connect to verification service. Please check your Python server terminal for errors. Details: ${error.message}`;
+                errorMessage.classList.remove('hidden');
+
+            } finally {
+                // Reset loading state
+                analyzeButton.disabled = false;
+                buttonText.textContent = 'RUN FACT CHECK';
+                spinner.classList.add('hidden');
+            }
+        });
+    </script>
+</body>
+</html>
